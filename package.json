@@ -1,0 +1,12 @@
+{
+  "name": "kuzey-mobilya",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kuzey Mobilya sipariş ve teklif web sitesi",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
