@@ -5,8 +5,13 @@ const path = require("path");
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 3000);
 const API_KEY = process.env.OPENAI_API_KEY || "";
-const MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
-const BASE_URL = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+const USE_OLLAMA = (process.env.LLM_PROVIDER || (API_KEY ? "openai" : "ollama")).toLowerCase() === "ollama";
+const MODEL = USE_OLLAMA
+  ? (process.env.OLLAMA_MODEL || "llama3.2")
+  : (process.env.OPENAI_MODEL || "gpt-4o-mini");
+const BASE_URL = USE_OLLAMA
+  ? (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/$/, "")
+  : (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 
 const SYSTEM_PROMPT = [
   "Sen Kuzey Mobilya'nın Türkçe konuşan satış asistanısın.",
@@ -62,8 +67,25 @@ async function serveStatic(req, res, pathname) {
   }
 }
 
+async function aiStatus(res) {
+  if (!USE_OLLAMA) {
+    sendJson(res, 200, { available: Boolean(API_KEY), provider: "openai", model: MODEL });
+    return;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const response = await fetch(BASE_URL + "/api/tags", { signal: controller.signal });
+    sendJson(res, 200, { available: response.ok, provider: "ollama", model: MODEL });
+  } catch (error) {
+    sendJson(res, 200, { available: false, provider: "ollama", model: MODEL });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleAi(req, res) {
-  if (!API_KEY) {
+  if (!USE_OLLAMA && !API_KEY) {
     sendJson(res, 503, { error: "OPENAI_API_KEY tanımlı değil" });
     return;
   }
@@ -85,17 +107,38 @@ async function handleAi(req, res) {
   ];
 
   try {
-    const response = await fetch(BASE_URL + "/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + API_KEY },
-      body: JSON.stringify({ model: MODEL, messages, temperature: 0.5, max_tokens: 500 })
-    });
-    if (!response.ok) {
-      sendJson(res, 502, { error: "AI servisine ulaşılamadı" });
-      return;
+    let reply;
+    if (USE_OLLAMA) {
+      const response = await fetch(BASE_URL + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: MODEL,
+          messages,
+          stream: false,
+          options: { temperature: 0.5, num_predict: 500 }
+        }),
+        signal: AbortSignal.timeout(120000)
+      });
+      if (!response.ok) {
+        sendJson(res, 502, { error: "Ollama modeline ulaşılamadı" });
+        return;
+      }
+      const data = await response.json();
+      reply = data.message && data.message.content;
+    } else {
+      const response = await fetch(BASE_URL + "/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + API_KEY },
+        body: JSON.stringify({ model: MODEL, messages, temperature: 0.5, max_tokens: 500 })
+      });
+      if (!response.ok) {
+        sendJson(res, 502, { error: "AI servisine ulaşılamadı" });
+        return;
+      }
+      const data = await response.json();
+      reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     }
-    const data = await response.json();
-    const reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     sendJson(res, 200, { reply: String(reply || "").trim() });
   } catch (error) {
     sendJson(res, 502, { error: "AI servisine ulaşılamadı" });
@@ -106,7 +149,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
 
   if (url.pathname === "/api/ai/status" && req.method === "GET") {
-    sendJson(res, 200, { available: Boolean(API_KEY) });
+    aiStatus(res);
     return;
   }
   if (url.pathname === "/api/ai" && req.method === "POST") {
@@ -122,7 +165,9 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
   console.log("Kuzey Mobilya sitesi: http://localhost:" + PORT);
-  console.log(API_KEY ? "Yapay zeka API'si etkin." : "Yapay zeka yerel bilgi tabanı ile çalışıyor.");
+  console.log(USE_OLLAMA
+    ? "Ollama modu: " + MODEL + " (" + BASE_URL + ")"
+    : (API_KEY ? "OpenAI modu: " + MODEL : "Yapay zeka yerel bilgi tabanı ile çalışıyor."));
 });
 
 module.exports = server;

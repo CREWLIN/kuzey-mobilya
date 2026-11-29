@@ -166,7 +166,7 @@
       if (location.protocol === "file:") return;
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1500);
+        const timer = setTimeout(() => controller.abort(), 3000);
         const response = await fetch("/api/ai/status", { signal: controller.signal });
         clearTimeout(timer);
         if (response.ok) {
@@ -320,7 +320,7 @@
       if (this.serverAvailable) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 12000);
+          const timer = setTimeout(() => controller.abort(), 120000);
           const response = await fetch("/api/ai", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
